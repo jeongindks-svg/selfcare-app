@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 91;   // sw.js 의 CACHE 숫자와 같이 올려요
+const APP_VERSION = 92;   // sw.js 의 CACHE 숫자와 같이 올려요
 /* ================= 유틸 ================= */
 const PAD = n => String(n).padStart(2, '0');
 const ymd = d => d.getFullYear() + '-' + PAD(d.getMonth() + 1) + '-' + PAD(d.getDate());
@@ -2580,6 +2580,7 @@ function viewSettings() {
     '<button type="button" class="btn full ghost" data-act="checkUpdate">업데이트 확인</button>' +
     '<p class="subline">앱 버전 ' + APP_VERSION + ' · ' + (isStandalone() ? '설치한 앱' : '브라우저') + (deviceOrientation() ? ' · 기기 방향 ' + deviceOrientation() : '') + '</p>';
   let sy = '<section class="group"><div class="dnote">' + esc(syncStatusText()) + '</div>';
+  if (PROV && PROV.name === 'gist' && SUI.state === 'err' && SUI.code === 'auth') sy += '<button type="button" class="drow" data-act="syncToken">GitHub 토큰 새로 넣기 (비밀번호는 그대로)</button>';
   if (PROV) sy += '<button type="button" class="drow" data-act="syncNow">지금 동기화</button>' + (PROV.name === 'gist' ? '<button type="button" class="drow danger" data-act="syncOff">이 기기 연결 해제</button>' : '');
   else if (!inClaude()) sy += '<button type="button" class="drow" data-act="syncSetup">다른 기기와 연결하기</button><div class="dnote">폰·태블릿·컴퓨터를 같은 GitHub 계정으로 연결하면 기록이 자동으로 이어져요. 기록은 비밀번호로 암호화돼요.</div>';
   h += glabel('기기 간 동기화') + sy + '</section>';
@@ -3117,6 +3118,7 @@ function askWishExpense(it) {
 function sheetSync() {
   const body = '<p class="cmsg">폰·태블릿·컴퓨터를 같은 GitHub 계정과 비밀번호로 연결하면 기록이 자동으로 이어져요. 기록은 비밀번호로 암호화해서 비공개 Gist에 올라가요.</p>' +
     '<p class="fhint"><a class="lnk" href="https://github.com/settings/tokens/new?scopes=gist&description=Growth%20sync" target="_blank" rel="noopener noreferrer">GitHub 토큰 만들기</a> — 열리는 화면에서 gist 권한만 체크된 채로 만들고, 만료 기간은 길게 정하세요.</p>' +
+    '<p class="fhint">예전에 연결했던 기록이 있다면 <b>같은 비밀번호</b>를 넣어 주세요. 클라우드에 있던 기록과 이 기기의 기록이 합쳐져요. 토큰이 만료됐다면 새로 만들어도 돼요.</p>' +
     field('GitHub 토큰', 'f-token', 'password', '', 'autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ghp_…"') +
     field('동기화 비밀번호', 'f-pass', 'password', '', 'autocomplete="new-password" placeholder="6자 이상"') +
     field('비밀번호 다시 입력', 'f-pass2', 'password', '', 'autocomplete="new-password"') +
@@ -3301,9 +3303,9 @@ function mergeStates(a, b) {
 const hasLocalData = () => hasAnyData() || S.bucket.length > 0 || S.wish.length > 0 || S.settings.topics.length > 0 || S.settings.fixed.length > 0;
 
 /* ---- 동기화 본체 ---- */
-function setSyncUI(state, msg) {
-  const changed = SUI.state !== state || SUI.msg !== (msg || '');
-  SUI = { state: state, msg: msg || '' };
+function setSyncUI(state, msg, code) {
+  const changed = SUI.state !== state || SUI.msg !== (msg || '') || SUI.code !== (code || '');
+  SUI = { state: state, msg: msg || '', code: code || '' };
   if (changed && typeof NAV !== 'undefined' && NAV.route === 'settings' && typeof byId === 'function' && byId('view')) render();
 }
 function queueSync(delay) {
@@ -3347,7 +3349,7 @@ async function syncNow() {
   if (syncBusy) { syncAgain = true; return; }
   syncBusy = true; setSyncUI('syncing');
   try { await syncCore(); setSyncUI('ok'); }
-  catch (e) { setSyncUI('err', e && e.message ? e.message : '동기화하지 못했어요.'); }
+  catch (e) { setSyncUI('err', e && e.message ? e.message : '동기화하지 못했어요.', e && e.code); }
   finally { syncBusy = false; if (syncAgain) { syncAgain = false; queueSync(300); } }
 }
 function startSyncTriggers() {
@@ -3361,6 +3363,7 @@ function startSyncTriggers() {
 }
 async function initSync() {
   loadSM();
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) { /* 지원 안 하는 브라우저 */ }   // 브라우저가 저장 공간을 정리하면서 연결 정보를 지우지 않게 요청
   if (inClaude()) {
     try { const p = await makeDbProvider(); if (p) { PROV = p; SM.provider = 'db'; } } catch (e) { /* 로그인하지 않았어요 */ }
   } else if (SM.provider === 'gist' && SM.token && SM.pass && cryptoOK()) PROV = gistProv;
@@ -3752,6 +3755,17 @@ const ACT = {
   importData() { const f = byId('importFile'); if (f) f.click(); },
   syncSetup() { sheetSync(); },
   syncNow() { syncNow().then(() => { if (SUI.state === 'ok') toast('동기화했어요'); }); },
+  syncToken() {
+    const body = '<p class="cmsg">토큰이 만료됐거나 지워졌어요. 새 GitHub 토큰만 넣으면 기존 비밀번호와 기록으로 그대로 이어져요.</p>' +
+      '<p class="fhint"><a class="lnk" href="https://github.com/settings/tokens/new?scopes=gist&description=Growth%20sync" target="_blank" rel="noopener noreferrer">GitHub 토큰 만들기</a> — gist 권한, 만료 기간은 "No expiration" 또는 길게</p>' +
+      field('새 GitHub 토큰', 'f-token', 'password', '', 'autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ghp_…"') + ERR;
+    openSheet('토큰 새로 넣기', body, async () => {
+      const t = val('f-token').trim(); if (!t) return setErr('토큰을 입력해 주세요.');
+      const old = SM.token; SM.token = t;
+      try { await syncCore(); saveSM(); setSyncUI('ok'); closeSheet(); toast('다시 연결했어요'); render(); }
+      catch (e) { SM.token = old; setErr(e && e.message ? e.message : '연결하지 못했어요.'); }
+    }, { save: '연결' });
+  },
   syncOff() { confirmSheet('연결 해제', '이 기기에서만 연결이 해제돼요. 이 기기의 기록과 클라우드에 올라간 기록은 그대로 남아요.', '해제', () => { disconnectSync(); closeSheet(); toast('연결을 해제했어요'); render(); }); },
   resetAll() {
     confirmSheet('모든 데이터 지우기', '기록과 설정이 모두 초기화돼요. 되돌릴 수 없어요.', '지우기', () => {
