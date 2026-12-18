@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 93;   // sw.js 의 CACHE 숫자와 같이 올려요
+const APP_VERSION = 94;   // sw.js 의 CACHE 숫자와 같이 올려요
 /* ================= 유틸 ================= */
 const PAD = n => String(n).padStart(2, '0');
 const ymd = d => d.getFullYear() + '-' + PAD(d.getMonth() + 1) + '-' + PAD(d.getDate());
@@ -2581,8 +2581,8 @@ function viewSettings() {
     '<p class="subline">앱 버전 ' + APP_VERSION + ' · ' + (isStandalone() ? '설치한 앱' : '브라우저') + (deviceOrientation() ? ' · 기기 방향 ' + deviceOrientation() : '') + '</p>';
   let sy = '<section class="group"><div class="dnote">' + esc(syncStatusText()) + '</div>';
   if (PROV && PROV.name === 'gist' && SUI.state === 'err' && SUI.code === 'auth') sy += '<button type="button" class="drow" data-act="syncToken">GitHub 토큰 새로 넣기 (비밀번호는 그대로)</button>';
-  if (PROV) sy += '<button type="button" class="drow" data-act="syncNow">지금 동기화</button>' + (PROV.name === 'gist' ? '<button type="button" class="drow danger" data-act="syncOff">이 기기 연결 해제</button>' : '');
-  else if (!inClaude()) sy += '<button type="button" class="drow" data-act="syncSetup">다른 기기와 연결하기</button><div class="dnote">폰·태블릿·컴퓨터를 같은 GitHub 계정으로 연결하면 기록이 자동으로 이어져요. 기록은 비밀번호로 암호화돼요.</div>';
+  if (PROV) sy += '<button type="button" class="drow" data-act="syncNow">지금 동기화</button>' + (PROV.name === 'gist' ? '<button type="button" class="drow" data-act="syncCode">다른 기기 연결 코드 복사</button><button type="button" class="drow danger" data-act="syncOff">이 기기 연결 해제</button>' : '');
+  else if (!inClaude()) sy += '<button type="button" class="drow" data-act="syncPaste">연결 코드 붙여넣기</button><button type="button" class="drow" data-act="syncSetup">다른 기기와 연결하기</button><div class="dnote">폰·태블릿·컴퓨터를 같은 GitHub 계정으로 연결하면 기록이 자동으로 이어져요. 기록은 비밀번호로 암호화돼요.</div>';
   h += glabel('기기 간 동기화') + sy + '</section>';
   h += glabel('데이터') + '<section class="group"><button type="button" class="drow" data-act="seed">예시 데이터 채우기</button><button type="button" class="drow" data-act="exportData">데이터 내보내기 (JSON 백업)</button><button type="button" class="drow" data-act="importData">데이터 가져오기 (JSON 백업)</button><button type="button" class="drow danger" data-act="resetAll">모든 데이터 지우기</button></section>';
   return h;
@@ -3377,6 +3377,14 @@ async function initSync() {
 }
 /* 설정 화면에서 GitHub 연결 */
 /* 비밀번호를 잊었을 때: 예전 클라우드 기록은 열 수 없으니, 이 기기 기록을 새 비밀번호로 암호화해 덮어써요 */
+/* 연결 코드: 이미 연결된 기기의 토큰·비밀번호를 한 줄로 묶어 다른 기기에 붙여넣어요 (비밀번호를 몰라도 이어져요) */
+const SYNC_CODE_PRE = 'growth-sync:';
+const makeSyncCode = () => SYNC_CODE_PRE + btoa(unescape(encodeURIComponent(JSON.stringify({ t: SM.token, p: SM.pass }))));
+function readSyncCode(text) {
+  const m = String(text || '').trim().match(/growth-sync:([A-Za-z0-9+/=]+)/);
+  if (!m) return null;
+  try { const o = JSON.parse(decodeURIComponent(escape(atob(m[1])))); return o && o.t && o.p ? o : null; } catch (e) { return null; }
+}
 async function connectGistFresh(token, pass) {
   if (!cryptoOK()) return { ok: false, msg: '이 주소에서는 암호화를 쓸 수 없어요.' };
   if (syncBusy) return { ok: false, msg: '동기화 중이에요. 잠시 뒤 다시 시도해 주세요.' };
@@ -3769,6 +3777,30 @@ const ACT = {
   importData() { const f = byId('importFile'); if (f) f.click(); },
   syncSetup() { sheetSync(); },
   syncNow() { syncNow().then(() => { if (SUI.state === 'ok') toast('동기화했어요'); }); },
+  syncCode() {
+    const code = makeSyncCode();
+    const body = '<p class="cmsg">아래 코드를 복사해서 새 기기의 설정 → <b>연결 코드 붙여넣기</b>에 넣으면 바로 이어져요.</p>' +
+      '<textarea id="f-code" class="tin" rows="3" readonly style="width:100%;font-size:12px">' + esc(code) + '</textarea>' +
+      '<p class="fhint">⚠ 이 코드에는 GitHub 토큰과 동기화 비밀번호가 들어 있어요. 내 기기끼리만 쓰고 다른 사람에게 보내지 마세요. 카톡 나에게 보내기·메모로 옮긴 뒤엔 지워 주세요.</p>';
+    openSheet('연결 코드', body, async () => {
+      try { await navigator.clipboard.writeText(code); toast('연결 코드를 복사했어요'); closeSheet(); }
+      catch (e) { const el = byId('f-code'); if (el) { el.focus(); el.select(); } toast('코드를 길게 눌러 복사해 주세요'); }
+    }, { save: '복사', cancel: '닫기' });
+  },
+  syncPaste() {
+    const body = '<p class="cmsg">연결된 다른 기기의 설정 → <b>다른 기기 연결 코드 복사</b>로 받은 코드를 붙여넣어 주세요.</p>' +
+      '<textarea id="f-code" class="tin" rows="3" style="width:100%;font-size:13px" placeholder="growth-sync:…" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>' + ERR;
+    openSheet('연결 코드 붙여넣기', body, async () => {
+      const mine = SHEET; if (mine.busy) return;
+      const o = readSyncCode(val('f-code'));
+      if (!o) return setErr('코드가 올바르지 않아요. growth-sync: 로 시작하는 전체 코드를 붙여넣어 주세요.');
+      mine.busy = true; setErr('연결하는 중이에요…');
+      const r = await connectGist(o.t, o.p);
+      if (SHEET !== mine) return;
+      mine.busy = false;
+      if (r.ok) { closeSheet(); toast('연결했어요 · 기록을 받아왔어요'); render(); } else setErr(r.msg);
+    }, { save: '연결' });
+  },
   syncFresh() {
     const token = val('f-token').trim(), pass = val('f-pass'), pass2 = val('f-pass2');
     if (!token || pass.length < 6 || pass !== pass2) { setErr('토큰과 새 비밀번호(6자 이상, 두 번 같게)를 먼저 입력해 주세요.'); return; }
