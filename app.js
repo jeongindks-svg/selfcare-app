@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 92;   // sw.js 의 CACHE 숫자와 같이 올려요
+const APP_VERSION = 93;   // sw.js 의 CACHE 숫자와 같이 올려요
 /* ================= 유틸 ================= */
 const PAD = n => String(n).padStart(2, '0');
 const ymd = d => d.getFullYear() + '-' + PAD(d.getMonth() + 1) + '-' + PAD(d.getDate());
@@ -3135,7 +3135,11 @@ function sheetSync() {
     if (SHEET !== mine) return;
     mine.busy = false;
     if (r.ok) { closeSheet(); toast('연결했어요'); render(); }
-    else setErr(r.code === 'pass' ? '이미 연결된 기록의 비밀번호와 달라요. 다른 기기에서 정한 비밀번호를 입력해 주세요.' : r.msg);
+    else if (r.code === 'pass') {
+      setErr('이미 연결된 기록의 비밀번호와 달라요. 다른 기기에서 정한 비밀번호를 입력해 주세요.');
+      const er = byId('serr');
+      if (er && !byId('freshbtn')) er.insertAdjacentHTML('afterend', '<button type="button" id="freshbtn" class="btn ghost danger" data-act="syncFresh">비밀번호를 잊었어요 — 새 비밀번호로 새로 시작</button>');
+    } else setErr(r.msg);
   }, { save: '연결' });
 }
 
@@ -3372,6 +3376,16 @@ async function initSync() {
   await syncNow();
 }
 /* 설정 화면에서 GitHub 연결 */
+/* 비밀번호를 잊었을 때: 예전 클라우드 기록은 열 수 없으니, 이 기기 기록을 새 비밀번호로 암호화해 덮어써요 */
+async function connectGistFresh(token, pass) {
+  if (!cryptoOK()) return { ok: false, msg: '이 주소에서는 암호화를 쓸 수 없어요.' };
+  if (syncBusy) return { ok: false, msg: '동기화 중이에요. 잠시 뒤 다시 시도해 주세요.' };
+  const prev = Object.assign({}, SM), prevProv = PROV;
+  SM = Object.assign(SM0(), { provider: 'gist', token: token.trim(), pass: pass });
+  PROV = gistProv; syncBusy = true;
+  try { SM.gistId = await gistFind(); await pushState(); SM.lastSyncAt = Date.now(); saveSM(); syncBusy = false; setSyncUI('ok'); startSyncTriggers(); return { ok: true }; }
+  catch (e) { SM = prev; PROV = prevProv; saveSM(); syncBusy = false; return { ok: false, msg: e && e.message ? e.message : '연결하지 못했어요.' }; }
+}
 async function connectGist(token, pass) {
   if (!cryptoOK()) return { ok: false, msg: '이 주소에서는 암호화를 쓸 수 없어요. https 주소(예: GitHub Pages)에서 열어 주세요.' };
   if (syncBusy) return { ok: false, msg: '동기화 중이에요. 잠시 뒤 다시 시도해 주세요.' };
@@ -3755,6 +3769,16 @@ const ACT = {
   importData() { const f = byId('importFile'); if (f) f.click(); },
   syncSetup() { sheetSync(); },
   syncNow() { syncNow().then(() => { if (SUI.state === 'ok') toast('동기화했어요'); }); },
+  syncFresh() {
+    const token = val('f-token').trim(), pass = val('f-pass'), pass2 = val('f-pass2');
+    if (!token || pass.length < 6 || pass !== pass2) { setErr('토큰과 새 비밀번호(6자 이상, 두 번 같게)를 먼저 입력해 주세요.'); return; }
+    const empty = !hasLocalData();
+    confirmSheet('새 비밀번호로 새로 시작', (empty ? '⚠ 이 기기에는 기록이 거의 없어요. 기록이 남아 있는 다른 기기가 있다면 그 기기에서 이 작업을 하세요. ' : '') + '예전 비밀번호로 잠긴 클라우드 기록은 열 수 없어서, 이 기기의 기록으로 새로 덮어써요. 다른 기기는 새 비밀번호로 다시 연결해야 해요.', '새로 시작', async () => {
+      const r = await connectGistFresh(token, pass);
+      closeSheet();
+      if (r.ok) { toast('새 비밀번호로 연결했어요'); render(); } else toast(r.msg);
+    });
+  },
   syncToken() {
     const body = '<p class="cmsg">토큰이 만료됐거나 지워졌어요. 새 GitHub 토큰만 넣으면 기존 비밀번호와 기록으로 그대로 이어져요.</p>' +
       '<p class="fhint"><a class="lnk" href="https://github.com/settings/tokens/new?scopes=gist&description=Growth%20sync" target="_blank" rel="noopener noreferrer">GitHub 토큰 만들기</a> — gist 권한, 만료 기간은 "No expiration" 또는 길게</p>' +
